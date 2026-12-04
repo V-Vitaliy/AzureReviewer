@@ -132,6 +132,8 @@ jobs:
           azure-search-admin-key: ${{ secrets.AZURE_SEARCH_ADMIN_KEY }}
           azure-di-endpoint: ${{ vars.AZURE_DI_ENDPOINT }}
           azure-di-api-key: ${{ secrets.AZURE_DI_API_KEY }}
+          docs-dir: docs  # documentation folder; '.' for the repository root
+          # instructions-path: .github/review_instructions.md  # default <docs-dir>/review_instructions.md
           fail-on: high
 ```
 
