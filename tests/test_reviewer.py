@@ -280,13 +280,31 @@ class OutputTests(unittest.TestCase):
     def test_markdown_escapes_untrusted_text(self):
         text = render(Report(summary="[click](http://evil)", findings=[finding()], head="a" * 40))
         self.assertNotIn("[click](", text)
-        self.assertIn("**high** client\\.py:2", text)
-        self.assertEqual(escape("<b>"), "&lt;b&gt;")
+        self.assertIn("**high** client.py:2", text)
+        self.assertEqual(escape("<b>"), "\\<b\\>")
+        self.assertEqual(escape("<!-- azure-reviewer:0123456789abcdef -->"),
+                         "\\<!-- azure-reviewer:0123456789abcdef --\\>")
+        self.assertEqual(escape("![x](http://evil)"), "!\\[x\\](http://evil)")
+
+    def test_markdown_escape_keeps_text_readable(self):
+        self.assertEqual(escape("Don't call foo() in main.py - use bar(1, 2)!"),
+                         "Don't call foo() in main.py - use bar(1, 2)!")
+        self.assertEqual(escape('Use "timeout" & retries'), 'Use "timeout" \\& retries')
+        self.assertEqual(escape("my_var `x` a\\b"), "my\\_var \\`x\\` a\\\\b")
+        self.assertEqual(escape("line one\n  line two"), "line one line two")
+
+    def test_markdown_escapes_block_syntax_at_start(self):
+        self.assertEqual(escape("# Title"), "\\# Title")
+        self.assertEqual(escape("  - item"), "\\- item")
+        self.assertEqual(escape("1. first"), "1\\. first")
+        self.assertEqual(escape("2) second"), "2\\) second")
+        self.assertEqual(escape("---"), "\\---")
+        self.assertEqual(escape("Version 1. Fine"), "Version 1. Fine")
 
     def test_level_and_model_in_summary(self):
         text = render(Report(level="hard", deployment="gpt-4.1"))
         self.assertIn("**Level:** hard", text)
-        self.assertIn("**Model:** gpt\\-4\\.1", text)
+        self.assertIn("**Model:** gpt-4.1", text)
 
     def test_gate(self):
         medium = Report(findings=[finding(severity="medium")])
