@@ -1,14 +1,24 @@
-import html
 import re
 
 from .models import Finding, Report
 
-SPECIAL = re.compile(r"([\\`*_{}\[\]()#+.!|>~-])")
+# Characters that can start inline syntax anywhere in a line: links and images ([ ]),
+# code spans, emphasis, strikethrough, raw HTML, HTML comments and autolinks (< >),
+# and entities (&). Other punctuation is harmless mid-line and stays readable.
+INLINE = re.compile(r"([\\`*_~\[\]<>&])")
+# Block syntax that only matters at the start of a line: headings, list items,
+# thematic breaks and ordered lists ("1." or "1)").
+BLOCK_START = re.compile(r"^(\d+)([.)])|^([#+=-])")
 
 
 def escape(text: str) -> str:
-    """Neutralize untrusted model or repository text before it is rendered on GitHub."""
-    return SPECIAL.sub(r"\\\1", html.escape(text)).replace("\n", " ")
+    """Neutralize untrusted model or repository text before it is rendered on GitHub.
+
+    Only Markdown backslash escapes are used: mixing them with HTML entities broke
+    the entities (an apostrophe became a visible &#x27;).
+    """
+    text = INLINE.sub(r"\\\1", " ".join(text.split()))
+    return BLOCK_START.sub(lambda m: f"{m[1]}\\{m[2]}" if m[1] else f"\\{m[3]}", text)
 
 
 def render(report: Report) -> str:
