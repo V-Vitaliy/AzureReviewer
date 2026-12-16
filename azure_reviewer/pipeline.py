@@ -15,7 +15,7 @@ from .errors import ReviewerError
 from .git_diff import from_refs
 from .levels import Level
 from .models import Report
-from .review import review_changes
+from .review import review_changes, safe
 from .search import RunSearch, search_queries
 
 LOG = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ SDK_RETRIES = 2
 
 def run_review(repo: Path, base: str, head: str, project_id: str, doc_patterns: list[str],
                level: Level, env_file: Path | None = None,
-               instructions: str = instructions_path()) -> Report:
+               instructions: str = instructions_path(), debug: bool = False) -> Report:
     report = Report(level=level.name)
     stage = "diff"
     try:
@@ -54,14 +54,28 @@ def run_review(repo: Path, base: str, head: str, project_id: str, doc_patterns: 
                 LOG.info("Reviewing changes at %s level with %s and %d documentation chunks",
                          level.name, settings.deployment, len(report.context))
                 review = review_changes(llm, settings.deployment, settings.structured_outputs, changes,
-                                        report.context, level.max_output_tokens, docs.instructions)
+                                        report.context, level.max_output_tokens, docs.instructions, debug)
         report.summary, report.findings = review.summary, review.findings
     except Exception as error:
-        # SDK exception messages can echo request payloads, so only our own messages are shown.
-        detail = str(error) if isinstance(error, ReviewerError) else type(error).__name__
+        detail = describe_error(error)
         LOG.error("Review failed during %s: %s", stage, detail)
         report.status, report.summary = "failed", f"Review failed during {stage}: {detail}"
     return report
+
+
+def describe_error(error: Exception) -> str:
+    """Our own messages in full; for SDK errors only the type, HTTP status and request id,
+    because their messages can echo request payloads."""
+    if isinstance(error, ReviewerError):
+        return str(error)
+    parts = [type(error).__name__]
+    status = getattr(error, "status_code", None)
+    if isinstance(status, int):
+        parts.append(f"HTTP {status}")
+    request_id = getattr(error, "request_id", None)
+    if isinstance(request_id, str) and request_id:
+        parts.append(f"request {safe(request_id)}")
+    return ", ".join(parts)
 
 
 @contextmanager

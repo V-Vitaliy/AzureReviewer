@@ -1,3 +1,4 @@
+import io
 import json
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ from azure_reviewer.github import SUMMARY_MARKER, fingerprint, publish
 from azure_reviewer.levels import LEVELS
 from azure_reviewer.markdown import escape, render
 from azure_reviewer.models import Chunk, Finding, Report
-from azure_reviewer.pipeline import run_review
+from azure_reviewer.pipeline import describe_error, run_review
 from azure_reviewer.prompt import instructions, review_input
 from azure_reviewer.review import review_changes, validate
 from azure_reviewer.search import RunSearch, search_queries
@@ -264,6 +265,63 @@ class ReviewTests(unittest.TestCase):
             review_changes(llm, "deployment", False, parse_diff(PATCH), [], 4000)
         self.assertEqual(llm.responses.create.call_count, 2)
         self.assertIn("rejected", llm.responses.create.call_args.kwargs["input"])
+
+    def test_rejection_reasons_are_logged_and_reported_without_model_text(self):
+        valid = finding().model_dump()
+        llm = MagicMock()
+        llm.responses.create.side_effect = [
+            NS(status="incomplete", incomplete_details=NS(reason="max_output_tokens"),
+               usage=NS(input_tokens=900, output_tokens=4000), output_text='{"summary":"SECRET-TEXT'),
+            NS(status="completed", output_text=json.dumps({"summary": "SECRET-TEXT",
+                                                           "findings": [{**valid, "line": 99}]})),
+        ]
+        with self.assertLogs("azure_reviewer.review", level="INFO") as logs, \
+             patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+             self.assertRaises(ReviewerError) as raised:
+            review_changes(llm, "deployment", True, parse_diff(PATCH), [], 4000)
+        message = str(raised.exception)
+        self.assertIn("attempt 1: response incomplete (max_output_tokens)", message)
+        self.assertIn("attempt 2: Model referenced client.py:99, which is not an added line", message)
+        log = "\n".join(logs.output)
+        self.assertIn("tokens 900 in / 4000 out", log)
+        self.assertNotIn("SECRET-TEXT", log + message + stderr.getvalue())
+
+    def test_schema_and_json_errors_are_described(self):
+        llm = MagicMock()
+        llm.responses.create.side_effect = [
+            NS(status="completed", output_text='{"summary": "s", "findings": [{"severity": "urgent"'),
+            NS(status="completed", output_text='{"summary": "s", "findings": [], "extra": "SECRET-TEXT"}'),
+        ]
+        with self.assertLogs("azure_reviewer.review"), self.assertRaises(ReviewerError) as raised:
+            review_changes(llm, "deployment", True, parse_diff(PATCH), [], 4000)
+        message = str(raised.exception)
+        self.assertIn("attempt 1: Model output is not valid JSON: EOF while parsing", message)
+        self.assertIn("attempt 2: Model output does not match the schema: extra: Extra inputs", message)
+        self.assertNotIn("SECRET-TEXT", message)
+
+    def test_debug_prints_model_output_to_stderr_only(self):
+        llm = MagicMock()
+        llm.responses.create.return_value = NS(status="completed", output_text="::error::injected")
+        for actions in ("true", ""):
+            with patch.dict("os.environ", {"GITHUB_ACTIONS": actions}), \
+                 patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+                 patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                 self.assertLogs("azure_reviewer.review"), self.assertRaises(ReviewerError):
+                review_changes(llm, "deployment", False, parse_diff(PATCH), [], 4000, debug=True)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertIn("::error::injected", stderr.getvalue())
+            if actions:
+                lines = stderr.getvalue().splitlines()
+                stop = next(line for line in lines if line.startswith("::stop-commands::"))
+                token = stop.removeprefix("::stop-commands::")
+                self.assertLess(lines.index(stop), lines.index("::error::injected"))
+                self.assertLess(lines.index("::error::injected"), lines.index(f"::{token}::"))
+
+    def test_sdk_errors_show_status_and_request_id_only(self):
+        error = RuntimeError("sensitive payload")
+        error.status_code, error.request_id = 429, "req_123"
+        self.assertEqual(describe_error(error), "RuntimeError, HTTP 429, request req_123")
+        self.assertEqual(describe_error(ReviewerError("ours")), "ours")
 
     def test_prompt(self):
         chunk = Chunk(id="abc", source="docs/a.md", content="Use timeouts")

@@ -145,7 +145,7 @@ Optional inputs: `azure-search-index` (default `project-docs`),
 support), `docs-dir` (documentation folder, default `docs`; `.` for the repository
 root), `instructions-path` (review instructions file, default
 `<docs-dir>/review_instructions.md`), `doc-patterns` (one glob per line, replaces the defaults), `fail-on` (`none`…`critical`),
-`project-id`.
+`project-id`, `debug` (see [Debugging](#debugging)).
 
 Notes:
 
@@ -158,6 +158,21 @@ Notes:
   A killed job can still leave them; they are tagged with the `run_id` from the log.
 
 This repository reviews its own PRs with `uses: ./` in `.github/workflows/review.yml`.
+
+## Debugging
+
+When the model's answer is rejected, the log and the summary comment give the
+reason for each attempt, for example
+`attempt 1: response incomplete (max_output_tokens); attempt 2: Model referenced client.py:99, which is not an added line`.
+The log also shows each response's status, token usage and request id; Azure SDK
+errors show their type, HTTP status and request id. None of this contains model text.
+
+To see the raw model output, set the `debug: 'true'` input or re-run the job with
+*Re-run jobs → Enable debug logging*; locally pass `--debug`. The output goes to
+the job log (stderr) in a collapsed group, at most 20,000 characters per attempt,
+never to the PR or the step summary. It can contain parts of the diff and the
+documentation, and job logs are readable by everyone with read access to the
+repository (anyone, for a public one), so leave it off by default.
 
 ## Azure prerequisites
 

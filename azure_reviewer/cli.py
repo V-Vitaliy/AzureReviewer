@@ -20,7 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     github = github_from_env() if args.github_pr else None
     report = run_review(args.repo, args.base, args.head, args.project_id,
                         args.doc_patterns or default_patterns(args.docs_dir), LEVELS[args.level],
-                        args.env_file, args.instructions_path)
+                        args.env_file, args.instructions_path, args.debug)
     exit_code = 1 if should_fail(report, args.fail_on) else 0
     if github:
         try:
@@ -49,6 +49,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--level", choices=LEVELS, default=DEFAULT_LEVEL,
                         help="Review level; selects AZURE_OPENAI_DEPLOYMENT_<LEVEL> and context limits")
     parser.add_argument("--env-file", type=Path)
+    parser.add_argument("--debug", action="store_true",
+                        help="Print the raw model output to stderr (the job log), not to the summary")
     parser.add_argument("--github-pr", type=int, help="Publish the review to this pull request")
     parser.add_argument("--fail-on", choices=["none", *SEVERITIES], default="none",
                         help="Exit with 1 when a finding has this severity or higher")
